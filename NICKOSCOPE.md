@@ -16,7 +16,7 @@ LEDs would show, and can operate the IR remote and the knob. The fork's work is 
   - LCD_CAM in i8080 mode, streaming its GDMA ring to the board at the programmed PCLK.
   - Transactions end with TRANS_DONE.
   - The `hub75` crate: a generic HUB75 decoder (shift, latch, OE-gated light per LED per refresh) and a renderer with LED dots and optional GOB glow.
-  - `--board hub75-panel`: the panel, its SHTC3 on I2C0, and its inputs as pin-level devices: an NEC IR receiver on GPIO0 (wired-AND with the knob's switch and BOOT) and an EC11 knob.
+  - `--board hub75-panel`: the panel, its SHTC3 and the ES8311 codec on I2C0 (the codec answers by its name; the sound is `--wav`), and its inputs as pin-level devices: an NEC IR receiver on GPIO0 (wired-AND with the knob's switch and BOOT) and an EC11 knob.
   - `web/panel.html`: the panel as light, a remote, a knob, a camera-shutter view of the 1/32 scan.
 - **Peripherals and reset**
   - An SD/MMC host with an empty slot.

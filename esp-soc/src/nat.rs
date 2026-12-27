@@ -16,9 +16,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use crate::net::packet::{ethernet, ip_packet, transport_checksum, udp_packet, GATEWAY_MAC};
 
-const MSS: usize = 1400;
+const MSS: usize = 1440;
 const WINDOW: u16 = 5840;
-const RETRANSMIT_US: u64 = 300_000;
+const RETRANSMIT_US: u64 = 30_000;
 const IDLE_CLOSE_US: u64 = 120_000_000;
 const TIME_WAIT_US: u64 = 30_000_000;
 const MAX_FLOWS: usize = 64;

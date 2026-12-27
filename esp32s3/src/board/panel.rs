@@ -169,7 +169,11 @@ impl BoardModel for Panel {
     /// the board's 3V3 keeps its state across an ESP32 reset; the firmware's cycle starts with the
     /// wake-up, which both states take, so it cannot tell.
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
-        vec![(SHTC3_BUS, SHTC3_ADDR, Box::new(Shtc3::new(self.climate.clone(), self.climate_clock.clone())))]
+        vec![
+            (SHTC3_BUS, SHTC3_ADDR, Box::new(Shtc3::new(self.climate.clone(), self.climate_clock.clone()))),
+            // The loudspeaker's codec: it answers by its name and keeps what it is told. The sound itself is --wav.
+            (SHTC3_BUS, 0x18, Box::new(crate::i2c::Reg8Device::new("es8311", &[(0xfd, 0x83), (0xfe, 0x11)]))),
+        ]
     }
     fn input_levels(&self) -> Vec<(u8, bool)> { self.inputs.input_levels() }
     fn next_deadline(&self) -> Option<VirtualCycle> { self.inputs.next_deadline() }
@@ -238,7 +242,7 @@ mod tests {
     fn the_shtc3_answers_on_i2c0_and_follows_the_climate_verb() {
         let mut panel = Panel::new();
         let devices = panel.i2c_devices();
-        assert_eq!(devices.iter().map(|(b, a, _)| (*b, *a)).collect::<Vec<_>>(), [(0, 0x70)]);
+        assert_eq!(devices.iter().map(|(b, a, _)| (*b, *a)).collect::<Vec<_>>(), [(0, 0x70), (0, 0x18)]);
         let mut bus = I2c::new();
         for (_, addr, dev) in devices { bus.attach(addr, dev); }
         let cmd = |bus: &mut I2c, c: u16| { let [h, l] = c.to_be_bytes(); transact(bus, &[0xe0, h, l], &[RSTART, write(3), STOP]) };
