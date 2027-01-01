@@ -1,0 +1,10 @@
+[package]
+name = "vsense"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The panel's Sense module as a peer on its wire: the firmware's own frames and strip effects (sense/), for the twin"
+build = "build.rs"
+
+[dependencies]
+esp-soc = { path = "../esp-soc" }

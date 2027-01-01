@@ -100,6 +100,8 @@ pub struct Opts {
     pub console: Option<String>, pub console_prefix: bool, pub realtime: bool, pub web_port: Option<u16>, pub web_dir: Option<String>, pub no_reboot: bool,
     /// `--serial-tcp PORT`: the USB-Serial/JTAG as an RFC 2217 port on 127.0.0.1:PORT
     pub serial_tcp: Option<u16>,
+    /// `--sense`: the panel's Sense module on its wire (UART1)
+    pub sense: bool,
     pub wav: Option<String>, pub tft_png: Option<String>, pub gram_png: Option<String>, pub dump: bool,
     pub trace: bool, pub trace_from: u64, pub breaks: Vec<u32>, pub watch: Option<u32>, pub peeks: Vec<(u32, usize)>, pub disasms: Vec<(u32, usize)>,
     pub profile: bool, pub profile_blocks: bool, pub coverage: Option<Option<String>>, pub irq_latency: bool, pub vcd: Option<String>,
@@ -172,6 +174,7 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             // rfc2217://127.0.0.1:PORT): data, and DTR/RTS resets as the controller does them.
             "--serial-tcp" => o.serial_tcp = Some(next().parse().unwrap_or_else(|_| usage_error("--serial-tcp: a TCP port number"))),
             "--no-reboot" => o.no_reboot = true,
+            "--sense" => o.sense = true,
             "--wav" => o.wav = Some(next()),
             "--tft-png" => o.tft_png = Some(next()),
             "--gram-png" => o.gram_png = Some(next()),
@@ -325,6 +328,7 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         m.bus.board = Box::new(esp32s3::board::WaveshareAmoled18V2::with_measured_te());
     }
     m.bus.spi2_timing = o.spi2_timing;
+    if o.sense { m.wire_peer = Some((1, Box::new(vsense::Sense::new()))); eprintln!("[emu] a Sense module on the wire (UART1): its air, knob and LED strip are the page's"); }
     m.bus.attach_board_devices();
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }
     if let Some(spec) = &o.wifi {

@@ -23,6 +23,7 @@ pub mod rfc2217;
 pub mod soc;
 pub mod usj_port;
 pub mod web;
+pub mod wire_peer;
 pub mod wifi;
 
 pub use board::{Board, BoardModel, NoBoard};

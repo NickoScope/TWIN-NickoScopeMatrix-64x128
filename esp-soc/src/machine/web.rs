@@ -95,6 +95,16 @@ impl<S: Soc> Machine<S> {
             self.ws.ring_updates = updates;
             w.send_text(&format!("{{\"t\":\"ring\",\"leds\":[{}]}}", leds_json(leds)));
         } }
+        // The wire's peer: its LEDs when they change, what it says of itself once a second and at a change.
+        let mut peer_hello: Vec<String> = Vec::new();
+        if let Some((_, peer)) = &mut self.wire_peer {
+            let leds = peer.strip();
+            let strip = format!("{{\"t\":\"strip\",\"leds\":[{}]}}", leds_json(&leds));
+            if self.ws.strip_sent.as_ref() != Some(&leds) { w.send_text(&strip); self.ws.strip_sent = Some(leds); }
+            let state = format!("{{\"t\":\"sense\",\"is\":{}}}", peer.state());
+            if state != self.ws.peer_sent { w.send_text(&state); self.ws.peer_sent = state.clone(); }
+            peer_hello = vec![strip, state];
+        }
         // snapshot for late-joining clients: backlog, frame, ring
         if w.needs_hello() {
             let mut hello: Vec<Vec<u8>> = Vec::new();
@@ -109,6 +119,7 @@ impl<S: Soc> Machine<S> {
             // A page opened while the web flasher holds the USB port learns it now, not at the next
             // change of hands (review of the flasher, 2026-09-29).
             if self.usj_state.session.is_some() { hello.push(frame(1, b"{\"t\":\"usj\",\"claimed\":true}")); }
+            for text in &peer_hello { hello.push(frame(1, text.as_bytes())); }
             w.set_hello(hello);
         }
         w.send_text(&format!("{{\"t\":\"stat\",\"time\":{:.2},\"insns\":{},\"frames\":{},\"behind\":{:.2},\"resyncs\":{},\"speed\":{},\"cam\":{},\"gpio_in\":\"{:x}\"}}", self.seconds(), self.insns(), board.display_frames(), self.rt.behind, self.rt.resyncs, self.rt.speed.map_or_else(|| "null".to_string(), |s| format!("{:.3}", s)), self.bus.camera_frames(), self.bus.gpio_input()));
@@ -144,7 +155,17 @@ impl<S: Soc> Machine<S> {
                 "input" => {
                     let line = field("line").unwrap_or_default();
                     let (cmd, args) = line.trim().split_once(char::is_whitespace).unwrap_or((line.trim(), ""));
+                    if self.wire_peer.as_mut().is_some_and(|(_, p)| p.input(cmd, args.trim())) { continue; }
                     if let Some(Ok(())) = self.bus.board_ref().check_input(cmd, args.trim()) { let _ = self.bus.board_input(cmd, args.trim()); }
+                }
+                // With a module on the wire the knob is the module's: the panel does not read the header's.
+                "knobpress" if self.wire_peer.is_some() => {
+                    let v = if field("v").unwrap_or_default() == "1" { "down" } else { "up" };
+                    if let Some((_, p)) = &mut self.wire_peer { p.input("sw", v); }
+                }
+                "knob" if self.wire_peer.is_some() => {
+                    let d = field("d").and_then(|x| x.parse::<i32>().ok()).unwrap_or(1).clamp(-64, 64);
+                    if let Some((_, p)) = &mut self.wire_peer { p.input("knob", &format!("{} {}", if d > 0 { "cw" } else { "ccw" }, d.unsigned_abs())); }
                 }
                 // Boards that model their knob take the page's knob messages as verbs.
                 "knobpress" if self.bus.board_ref().check_input("sw", "down").is_some() => {

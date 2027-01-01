@@ -40,6 +40,9 @@
   .look label { display: inline-flex; gap: 8px; align-items: center; }
   .look input[type=range] { width: 110px; accent-color: var(--amber); }
   .look select { font: 12px var(--sans); color: var(--ink); background: #1c1f23; border: 1px solid var(--rule); border-radius: 6px; padding: 4px 6px; }
+  .strip { margin-top: 14px; }
+  .strip canvas { display: block; width: 100%; height: 44px; border-radius: 6px; background: #050506; box-shadow: 0 0 0 1px #000, 0 0 0 4px #1b1d21; }
+  .strip p { margin: 8px 0 0; font: 12px var(--mono); color: var(--muted); }
   .note { font-size: 12px; color: var(--muted); max-width: 70ch; }
   aside { display: flex; flex-direction: column; gap: 16px; }
   section.card { background: var(--bench); border: 1px solid var(--rule); border-radius: 10px; padding: 14px; }
@@ -115,6 +118,10 @@
 <main>
   <div class="stage">
     <div class="frame"><canvas id="panel" width="1024" height="512" data-i18n-aria="panel.aria" aria-label="The LED panel as the real firmware drives it"></canvas></div>
+    <div class="strip" id="strip" hidden>
+      <canvas id="stripCv" width="1024" height="44" data-i18n-aria="strip.aria" aria-label="The LED strip of the Sense module"></canvas>
+      <p id="stripNote"></p>
+    </div>
     <div class="look">
       <label><span data-i18n="look.exposure">Exposure</span> <input id="exposure" type="range" min="0.25" max="4" step="0.05" value="1"></label>
       <label><span data-i18n="look.glow">GOB glow</span> <input id="glow" type="range" min="0" max="1" step="0.05" value="0"></label>
@@ -168,6 +175,17 @@
       </div>
       <p class="hint" data-i18n="room.hint">The air at the board's sensor (I2C0 0x70). The firmware reads it for the weather clock and smooths it over a minute.</p>
     </section>
+    <section class="card" id="senseCard" hidden>
+      <h2 data-i18n="sense.h">Sense module</h2>
+      <div class="look" style="gap:12px">
+        <label>°C <input id="sT" data-key="temp" type="range" min="10" max="40" step="0.5" value="22.5"><b id="sTv">22.5</b></label>
+        <label>%RH <input id="sH" data-key="hum" type="range" min="10" max="90" step="1" value="40"><b id="sHv">40</b></label>
+        <label><span data-i18n="sense.air">air %</span> <input id="sA" data-key="air" type="range" min="0" max="100" step="1" value="90"><b id="sAv">90</b></label>
+        <label>hPa <input id="sP" data-key="press" type="range" min="960" max="1050" step="1" value="1013"><b id="sPv">1013</b></label>
+      </div>
+      <p class="hint" id="senseWire"></p>
+      <p class="hint" data-i18n="sense.hint">A module on the panel's header that is not there: its BME688 says the air set here, the knob above is its knob, and its LED strip lights under the panel, worked out by the firmware's own code. It has no camera and no microphone.</p>
+    </section>
     <section class="card">
       <h2 data-i18n="con.h">Console · USB</h2>
       <pre id="console"></pre>
@@ -220,6 +238,10 @@
       'enc.rst': "The board's RESET button: the chip restarts, the flash remembers everything",
       'room.h': 'Room · SHTC3',
       'room.hint': "The air at the board's sensor (I2C0 0x70). The firmware reads it for the weather clock and smooths it over a minute.",
+      'sense.h': 'Sense module', 'sense.air': 'air %', 'strip.aria': 'The LED strip of the Sense module',
+      'sense.hint': "A module on the panel's header that is not there: its BME688 says the air set here, the knob above is its knob, and its LED strip lights under the panel, worked out by the firmware's own code. It has no camera and no microphone.",
+      'sense.up': 'the panel answers it', 'sense.down': 'the panel does not answer it yet',
+      'strip.note': (n, what, ma) => `LED strip · ${n ? n + ' LEDs' : 'dark'} · ${what}` + (ma ? ` · ${ma} mA` : ''),
       'con.h': 'Console · USB', 'con.placeholder': 'ir help', 'con.send': 'Send',
       'help.h': 'This screen', 'help.controls': 'Controls', 'help.functions': 'Functions',
       'help.everywhere': 'Everywhere', 'help.everywhere.sub': "the knob, the remote and the board's buttons on any screen",
@@ -268,6 +290,10 @@
       'enc.rst': 'Кнопка RESET платы: чип перезапускается, флэш всё помнит',
       'room.h': 'Комната · SHTC3',
       'room.hint': 'Воздух у датчика платы (I2C0 0x70). Прошивка читает его для часов с погодой и сглаживает за минуту.',
+      'sense.h': 'Модуль Sense', 'sense.air': 'воздух %', 'strip.aria': 'Светодиодная лента модуля Sense',
+      'sense.hint': 'Модуль на разъёме панели, которого нет: его BME688 сообщает воздух, заданный здесь, ручка выше — его ручка, а лента светится под панелью, её считает код самой прошивки. Камеры и микрофона у него нет.',
+      'sense.up': 'панель ему отвечает', 'sense.down': 'панель ему пока не отвечает',
+      'strip.note': (n, what, ma) => `Лента · ${n ? n + ' светодиодов' : 'не горит'} · ${what}` + (ma ? ` · ${ma} мА` : ''),
       'con.h': 'Консоль · USB', 'con.placeholder': 'ir help', 'con.send': 'Отправить',
       'help.h': 'Этот экран', 'help.controls': 'Управление', 'help.functions': 'Функции',
       'help.everywhere': 'Везде', 'help.everywhere.sub': 'ручка, пульт и кнопки платы на любом экране',
@@ -340,7 +366,7 @@
     showConn(); showBoard(); showStat(); showPortal(); showRemote(); renderHelp();
   }
   // An unknown language changes nothing; either way the one in use is returned.
-  function setLang(v) { v = asLang(v); if (v) { lang = v; keepLang(v); applyLang(); } return lang; }
+  function setLang(v) { v = asLang(v); if (v) { lang = v; keepLang(v); applyLang(); try { showSense(); } catch (e) {} } return lang; }
   window.twinSetLang = setLang;
   $('langSwitch').addEventListener('click', (e) => { const b = e.target.closest('button[data-lang]'); if (b) setLang(b.dataset.lang); });
   applyLang();
@@ -493,6 +519,35 @@ void main() {
   $('shutter').addEventListener('change', (e) => send({ t: 'input', line: 'shutter ' + e.target.value }));
   $('snap').addEventListener('click', () => { const a = document.createElement('a'); a.download = 'twin-panel.png'; a.href = canvas.toDataURL('image/png'); a.click(); });
 
+  // ---- the Sense module on the wire (the engine's --sense): its strip under the panel, its air in a card
+  let stripLeds = [], sense = null, senseSet = false;
+  function drawStrip() {
+    const cv = $('stripCv'), g = cv.getContext('2d'), n = stripLeds.length;
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = '#050506'; g.fillRect(0, 0, cv.width, cv.height);
+    if (!n) return;
+    const step = cv.width / Math.max(n, 15), x0 = (cv.width - step * n) / 2, y = cv.height / 2, r = Math.min(step * 1.6, 40);
+    const px = (v) => Math.round(255 * Math.pow(v / 255, 0.45));          // the LED's light is linear, the screen's numbers are not
+    g.globalCompositeOperation = 'lighter';
+    stripLeds.forEach((c, i) => {
+      if (!(c[0] | c[1] | c[2])) return;
+      const x = x0 + step * (i + .5), rgb = `${px(c[0])},${px(c[1])},${px(c[2])}`, glow = g.createRadialGradient(x, y, 0, x, y, r);
+      glow.addColorStop(0, `rgba(${rgb},.55)`); glow.addColorStop(1, `rgba(${rgb},0)`);
+      g.fillStyle = glow; g.fillRect(x - r, 0, 2 * r, cv.height);
+      g.fillStyle = `rgb(${rgb})`; g.beginPath(); g.arc(x, y, Math.min(step * .3, 7), 0, 7); g.fill();
+    });
+  }
+  function showSense() {
+    if (!sense) return;
+    $('strip').hidden = $('senseCard').hidden = false;
+    $('stripNote').textContent = t('strip.note', sense.leds, sense.light, sense.ma);
+    $('senseWire').textContent = t(sense.up ? 'sense.up' : 'sense.down');
+    if (!senseSet) { senseSet = true; for (const el of $('senseCard').querySelectorAll('input')) { el.value = sense[el.dataset.key]; $(el.id + 'v').textContent = el.value; } }
+  }
+  for (const el of $('senseCard').querySelectorAll('input')) {
+    el.addEventListener('input', () => $(el.id + 'v').textContent = el.value);
+    el.addEventListener('change', () => send({ t: 'input', line: `sense ${el.dataset.key} ${el.value}` }));
+  }
+
   // ---- the emulator's WebSocket
   let ws, con = $('console'), conBuf = '';
   let conLine = '', replay = false;   // the console line still under way; the next usb chunk is the replay
@@ -562,6 +617,8 @@ void main() {
         if (m.t === 'serial' && m.src === 'usb') { appendConsole(m.data, replay); replay = false; }
         else if (m.t === 'board') { boardName = m.name; showBoard(); }
         else if (m.t === 'stat') { stat = m; showStat(); }
+        else if (m.t === 'strip') { stripLeds = m.leds; drawStrip(); }
+        else if (m.t === 'sense') { sense = m.is; showSense(); }
         else if (m.t === 'usj') { $('usbClaim').hidden = !m.claimed; $('lineIn').disabled = !!m.claimed; }
         return;
       }
@@ -830,7 +887,9 @@ void main() {
   let wheelAcc = 0;
   knob.addEventListener('wheel', (e) => { e.preventDefault(); wheelAcc += e.deltaY; while (Math.abs(wheelAcc) >= 60) { turn(wheelAcc > 0 ? 1 : -1); wheelAcc -= Math.sign(wheelAcc) * 60; } }, { passive: false });
   let dragY = null, moved = false;
-  knob.addEventListener('pointerdown', (e) => { knob.setPointerCapture(e.pointerId); dragY = e.clientY; moved = false; knob.classList.add('down'); });
+  let holdT = null;
+  knob.addEventListener('pointerdown', (e) => { knob.setPointerCapture(e.pointerId); dragY = e.clientY; moved = false; knob.classList.add('down');
+    clearTimeout(holdT); holdT = sense ? setTimeout(() => { if (dragY !== null && !moved) { moved = true; send({ t: 'input', line: 'hold' }); pokeHelp(); } }, 1000) : null; });
   knob.addEventListener('pointermove', (e) => { if (dragY === null) return; const dy = e.clientY - dragY; if (Math.abs(dy) >= 24) { moved = true; knob.classList.remove('down'); turn(dy > 0 ? 1 : -1); dragY = e.clientY; } });
   knob.addEventListener('pointerup', () => { if (dragY === null) return; dragY = null; knob.classList.remove('down'); if (!moved) click(); });
   knob.addEventListener('pointercancel', () => { dragY = null; knob.classList.remove('down'); });   // never a click

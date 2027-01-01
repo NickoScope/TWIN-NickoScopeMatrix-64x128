@@ -64,7 +64,7 @@ pub struct Realtime {
 }
 
 struct WebState { last_push_cycles: u64, /// EX170: `CPU_HZ / display_push_hz()` as of the last evaluation (0 = not evaluated yet); boards are fixed once booted.
-    push_interval: u64, audio_sent: usize, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool, cam_pushed: u64, cam_sent: bool }
+    push_interval: u64, audio_sent: usize, ring_updates: u64, grid_updates: Vec<u64>, px_pending: u64, px_sent: u64, px_deferred: bool, cam_pushed: u64, cam_sent: bool, strip_sent: Option<Vec<[u8; 3]>>, peer_sent: String, peer_at: u64 }
 
 pub struct Machine<S: Soc> {
     pub mac: [u8; 6],
@@ -102,6 +102,8 @@ pub struct Machine<S: Soc> {
     /// can bring the machine back up after the reset. Otherwise the message is ignored, so a run
     /// that stops at a chip reset is not ended from the page.
     pub web_restart: bool,
+    /// A device on the far end of UART n (`--sense`): the UART's bytes are its, not the console's.
+    pub wire_peer: Option<(usize, Box<dyn crate::wire_peer::WirePeer>)>,
     button_reset: bool,
     ws: WebState,
     pub rt: Realtime,
@@ -170,7 +172,8 @@ impl<S: Soc> Machine<S> {
             exceptions: 0, interrupts: 0, irq_hist: vec![[0; 32]; S::CORES],
             script: Script { events: Vec::new(), pos: 0, log: true, knob_next: 0 }, max_cycles: u64::MAX,
             console: Console { all: Vec::new(), usb: Vec::new(), uart0: Vec::new(), mask: 3, prefix: false, capture: false },
-            web: None, ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, cam_pushed: u64::MAX, cam_sent: false },
+            web: None, ws: WebState { last_push_cycles: 0, push_interval: 0, audio_sent: 0, ring_updates: 0, grid_updates: Vec::new(), px_pending: 0, px_sent: 0, px_deferred: false, cam_pushed: u64::MAX, cam_sent: false, strip_sent: None, peer_sent: String::new(), peer_at: 0 },
+            wire_peer: None,
             rt: Realtime { enabled: false, pace: pace::Pace::default(), last_check: 0, behind: 0.0, resyncs: 0, given_up: 0.0, episode: None, speed: None, speed_mark: None, log: false, log_last: None, log_insns: (0, 0) },
             debug_rom: false, cost: None, model_accesses: Vec::new(), approximate_jit_timing: None, approximate_cpi_frac: 0, approximate_cpi_acc: 0, approximate_jit_frontiers: false, model_ready_at: vec![0; S::CORES], model_stop: None, model_attach_error: None,
             usj: None, usj_reset: false, usj_state: usj::UsjState::default(),
@@ -347,7 +350,14 @@ impl<S: Soc> Machine<S> {
     // ------------------------------------------------------------------ console
     pub fn drain_console(&mut self) {
         use std::io::Write;
-        let streams = self.bus.console_take();
+        let mut streams = self.bus.console_take();
+        if let Some((n, peer)) = &mut self.wire_peer {
+            let from_chip = std::mem::take(&mut streams[*n + 1]);
+            let mut to_chip = Vec::new();
+            peer.exchange((self.bus.cycles() as u128 * 1000 / S::CPU_HZ as u128) as u32, &from_chip, &mut to_chip);
+            let n = *n;
+            if !to_chip.is_empty() { self.bus.uart_input(n, &to_chip); }
+        }
         let mut o = std::io::stdout();
         let (mask, prefix, capture) = (self.console.mask, self.console.prefix, self.console.capture);
         let mut emit = |bit: u32, tag: &str, d: Vec<u8>, all: &mut Vec<u8>| {
@@ -1042,6 +1052,7 @@ impl<S: Soc> Machine<S> {
                 ScriptAction::Stop => { self.max_cycles = 0; stopped = true; }
                 ScriptAction::Touch(x, y, d) => { self.bus.touch_input(x, y, d); }
                 ScriptAction::Poke(a, v) => { let _ = self.bus.write32_unpriced(a, v); }
+                ScriptAction::Board(cmd, args) if self.wire_peer.as_mut().is_some_and(|(_, p)| p.input(&cmd, &args)) => {}
                 ScriptAction::Board(cmd, args) => { if let Err(e) = self.bus.board_input(&cmd, &args) { eprintln!("[script] {}", e); } }
                 ScriptAction::UsjData(bytes) => self.bus.serial_input(&bytes),
                 // A chip reset must happen before anything later: the rest waits for the reboot.
