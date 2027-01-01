@@ -20,6 +20,7 @@ LEDs would show, and can operate the IR remote and the knob. The fork's work is 
   - `web/panel.html`: the panel as light, a remote, a knob, a camera-shutter view of the 1/32 scan.
 - **Peripherals and reset**
   - An SD/MMC host with an empty slot.
+  - `--sd FILE`: an SD card in that slot (SDHC), its flash the file; a file that is not there is made FAT32 (2 GB, `--sd-mb`), sparse. The card answers what ESP-IDF's sdmmc driver asks (`esp-periph/src/sdcard.rs`); data goes through the host's internal DMA against the chip's memory.
   - The radio's IQ calibration completing without an AP.
   - A chip reset that keeps the virtual AP and network.
   - The timer groups' main watchdogs (MWDT, the Task and Interrupt WDTs of ESP-IDF 4.4): four stages, feeding, write protection, the TG0/TG1 WDT interrupts, TG0WDT/TG1WDT resets, and TIMG0's flash boot protection.

@@ -538,6 +538,7 @@ impl SocBus {
                 }
             }
         }
+        if self.periph.sd_dma { self.periph.sd_dma = false; self.sdmmc_dma_step(); }
         if self.periph.spi_exec {
             self.periph.spi_exec = false;
             self.periph.spi1.execute(&mut self.flash, &mut self.psram);
@@ -546,6 +547,36 @@ impl SocBus {
                 self.note_written(match m { crate::periph::DirtyMem::Flash => SRC_FLASH, crate::periph::DirtyMem::Psram => SRC_PSRAM }, off, len);
             }
         }
+    }
+
+    /// The SD/MMC host's internal DMA: the transfer a command left, through the descriptors the driver owns to it.
+    fn sdmmc_dma_step(&mut self) {
+        let Some(mut x) = self.periph.sdmmc.xfer.take() else { return };
+        let mut moved = false;
+        for _ in 0..4096 {
+            if x.done == x.total || x.desc == 0 { break; }
+            let Ok(w0) = self.read32_unpriced(x.desc) else { break };
+            if w0 & (1 << 31) == 0 { break; }                       // not the IDMAC's yet: the driver fills it and writes PLDMND
+            let size = (self.read32_unpriced(x.desc + 4).unwrap_or(0) & 0x1fff) as usize;
+            let buf = self.read32_unpriced(x.desc + 8).unwrap_or(0);
+            let next = self.read32_unpriced(x.desc + 12).unwrap_or(0);
+            let n = size.min(x.total - x.done);
+            for i in 0..n {
+                if x.write { let b = self.read8_unpriced(buf + i as u32).unwrap_or(0); x.data.push(b); }
+                else { let _ = self.write8_unpriced(buf + i as u32, x.data[x.done + i]); }
+            }
+            x.done += n;
+            moved = true;
+            let _ = self.write32_unpriced(x.desc, w0 & !(1 << 31));
+            x.desc = if w0 & (1 << 2) != 0 { 0 } else { next };      // last_descriptor
+        }
+        let s = &mut self.periph.sdmmc;
+        if moved { s.idsts |= (1 << 8) | if x.write { 1 } else { 2 }; }   // NI with TI or RI
+        if x.done == x.total {
+            if x.write { if let Some(card) = &mut s.card { card.store(x.lba, &x.data); } }
+            s.rintsts |= 1 << 3;                                     // data transfer over
+        } else { s.xfer = Some(x); }
+        self.irq_dirty = true;
     }
 
     /// WiFi MAC transmit: fetch the queued frames from their DMA descriptors and complete them.

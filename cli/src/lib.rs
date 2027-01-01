@@ -100,6 +100,8 @@ pub struct Opts {
     pub console: Option<String>, pub console_prefix: bool, pub realtime: bool, pub web_port: Option<u16>, pub web_dir: Option<String>, pub no_reboot: bool,
     /// `--serial-tcp PORT`: the USB-Serial/JTAG as an RFC 2217 port on 127.0.0.1:PORT
     pub serial_tcp: Option<u16>,
+    /// `--sd FILE`: an SD card in the slot, its flash that file (made FAT32 if it is not there, `--sd-mb` MB)
+    pub sd: Option<String>, pub sd_mb: Option<u64>,
     /// `--sense`: the panel's Sense module on its wire (UART1)
     pub sense: bool,
     pub wav: Option<String>, pub tft_png: Option<String>, pub gram_png: Option<String>, pub dump: bool,
@@ -175,6 +177,8 @@ pub fn parse(args: &[String], default_chip: &str) -> Opts {
             "--serial-tcp" => o.serial_tcp = Some(next().parse().unwrap_or_else(|_| usage_error("--serial-tcp: a TCP port number"))),
             "--no-reboot" => o.no_reboot = true,
             "--sense" => o.sense = true,
+            "--sd" => o.sd = Some(next()),
+            "--sd-mb" => o.sd_mb = Some(next().parse().unwrap_or_else(|_| usage_error("--sd-mb: megabytes of a new card"))),
             "--wav" => o.wav = Some(next()),
             "--tft-png" => o.tft_png = Some(next()),
             "--gram-png" => o.gram_png = Some(next()),
@@ -328,6 +332,12 @@ fn setup_s3(o: &Opts) -> esp32s3::Machine {
         m.bus.board = Box::new(esp32s3::board::WaveshareAmoled18V2::with_measured_te());
     }
     m.bus.spi2_timing = o.spi2_timing;
+    if let Some(path) = &o.sd {
+        match esp_periph::sdcard::SdCard::open(path, o.sd_mb.unwrap_or(2048)) {
+            Ok((card, fresh)) => { eprintln!("[emu] SD card {}: {} MB{}", path, card.sectors / 2048, if fresh { ", new, FAT32" } else { "" }); m.bus.periph.sdmmc.card = Some(card); }
+            Err(e) => usage_error(&format!("--sd {e}")),
+        }
+    }
     if o.sense { m.wire_peer = Some((1, Box::new(vsense::Sense::new()))); eprintln!("[emu] a Sense module on the wire (UART1): its air, knob and LED strip are the page's"); }
     m.bus.attach_board_devices();
     if !o.debug.is_empty() { let mut f = esp_soc::DebugFlags::from_env(); for d in &o.debug { f.parse(d); } m.set_debug(&f); }

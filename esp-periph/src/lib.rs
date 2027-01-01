@@ -9,6 +9,7 @@ pub mod regram;
 pub mod crypto;
 pub mod i2c;
 pub mod uart;
+pub mod sdcard;
 pub mod usb_serial_jtag;
 pub mod systimer;
 pub mod timg;

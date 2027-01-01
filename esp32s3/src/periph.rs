@@ -445,13 +445,42 @@ impl Device for FeIq {
 /// "process_command_response: error 0x107  (status=00000100)", RTO alone (esp-idf issue #12986).
 /// Given both in one event, IDF leaves CMD_DONE unhandled and sits out each command's 1 s event
 /// timeout. So CMD_DONE (`cmd_done_due`) rises on the status read after the one that first sees RTO.
-pub struct Sdmmc { pub ram: RegRam, pub rintsts: u32, pub cmds: u64, pub cdetect: u32, pub cmd_done_due: bool }
+///
+/// With a card in the slot (`card`, `--sd FILE`) a command gets the card's answer in RESP0..3 and CMD_DONE. Data
+/// goes through the internal DMA as IDF's driver sets it up (sdmmc_host_dma_prepare before the command: DBADDR,
+/// BYTCNT, PLDMND): the command leaves a transfer (`xfer`) which the SoC moves against its memory at once
+/// (`WriteEffect::SD_DMA`), descriptor by descriptor while they are owned by the IDMAC; it clears that bit in each,
+/// raises IDSTS RI or TI with NI when it has to wait for more of them (the driver fills four at a time and writes
+/// PLDMND), and DATA_OVER when the last byte is through.
+pub struct SdXfer { pub write: bool, pub lba: u64, pub data: Vec<u8>, pub done: usize, pub total: usize, pub desc: u32 }
+pub struct Sdmmc { pub ram: RegRam, pub rintsts: u32, pub cmds: u64, pub cdetect: u32, pub cmd_done_due: bool,
+                   pub card: Option<esp_periph::sdcard::SdCard>, pub resp: [u32; 4], pub idsts: u32, pub xfer: Option<SdXfer> }
 impl Sdmmc {
-    pub fn new() -> Self { Sdmmc { ram: RegRam::new(), rintsts: 0, cmds: 0, cdetect: 0, cmd_done_due: false } }
+    pub fn new() -> Self { Sdmmc { ram: RegRam::new(), rintsts: 0, cmds: 0, cdetect: 0, cmd_done_due: false, card: None, resp: [0; 4], idsts: 0, xfer: None } }
     /// A read of MINTSTS or RINTSTS: the value it saw goes back, then a CMD_DONE due behind an RTO rises.
     fn status_read(&mut self, v: u32) -> u32 { if self.cmd_done_due { self.cmd_done_due = false; self.rintsts |= 1 << 2; } v }
     fn int_on(&self) -> bool { self.ram.read(0x00) & (1 << 4) != 0 }               // CTRL.int_enable
-    pub fn irq(&self) -> bool { self.int_on() && self.rintsts & self.ram.read(0x24) != 0 }   // RINTSTS & INTMASK
+    pub fn irq(&self) -> bool { self.int_on() && (self.rintsts & self.ram.read(0x24) != 0 || self.idsts & self.ram.read(0x90) != 0) }   // RINTSTS & INTMASK, IDSTS & IDINTEN
+    /// A command for the card in the slot. True: data is to be moved.
+    fn to_card(&mut self, v: u32) -> bool {
+        let Some(card) = &mut self.card else { return false };
+        let (reply, phase) = card.command((v & 0x3f) as u8, self.ram.read(0x28), self.ram.read(0x20) as usize);
+        let Some(resp) = reply else {
+            if v & (1 << 6) != 0 { self.rintsts |= 1 << 8; self.cmd_done_due = true; } else { self.rintsts |= 1 << 2; }
+            return false;
+        };
+        self.resp = resp;
+        self.rintsts |= 1 << 2;                                    // cmd_done
+        if v & (1 << 9) == 0 { return false; }                     // no data expected
+        use esp_periph::sdcard::Phase;
+        let (write, desc) = (v & (1 << 10) != 0, self.ram.read(0x88));
+        self.xfer = match phase {
+            Phase::Read(data) if !write => Some(SdXfer { write, lba: 0, total: data.len().min(self.ram.read(0x20) as usize), data, done: 0, desc }),
+            Phase::Write { lba, bytes } if write => Some(SdXfer { write, lba, data: Vec::with_capacity(bytes), done: 0, total: bytes, desc }),
+            _ => { self.rintsts |= 1 << 9; None }                  // the card sends or takes nothing: data read timeout
+        };
+        self.xfer.is_some()
+    }
 }
 impl Default for Sdmmc { fn default() -> Self { Self::new() } }
 impl Device for Sdmmc {
@@ -459,23 +488,26 @@ impl Device for Sdmmc {
         match off {
             0x00 => self.ram.read(0x00) & !0x7,                    // CTRL: controller/fifo/dma reset done
             0x2c => self.ram.read(0x2c) & !(1 << 31),             // CMD: start_command taken
-            0x30..=0x3c => 0,                                      // RESP0..3: nothing answered
+            0x30..=0x3c => self.resp[((off - 0x30) / 4) as usize], // RESP0..3
             0x40 => { let v = if self.int_on() { self.rintsts & self.ram.read(0x24) } else { 0 }; self.status_read(v) }   // MINTSTS
             0x44 => self.status_read(self.rintsts),                // RINTSTS
             0x48 => 1 << 2,                                        // STATUS: FIFO empty, FSMs idle, no card on DAT3
             0x50 => self.cdetect,                                  // CDETECT, active low, from the GPIO matrix
             0x80 => self.ram.read(0x80) & !1,                      // BMOD: IDMAC software reset done
-            0x8c => 0,                                             // IDSTS
+            0x8c => self.idsts,                                    // IDSTS
             _ => self.ram.read(off),
         }
     }
     fn write(&mut self, off: u32, v: u32) -> WriteEffect {
         match off {
             0x44 => self.rintsts &= !v,                            // write 1 to clear
+            0x8c => self.idsts &= !v,                              // write 1 to clear
+            0x84 if self.xfer.is_some() => return WriteEffect::SD_DMA,   // PLDMND: more descriptors are ready
             0x2c => {
                 self.ram.write(0x2c, v);
                 if v & (1 << 31) != 0 && v & (1 << 21) == 0 {     // start_command, not update_clk_reg
                     self.cmds += 1;
+                    if self.card.is_some() { return if self.to_card(v) { WriteEffect::SD_DMA } else { WriteEffect::NONE }; }
                     if v & (1 << 6) != 0 { self.rintsts |= 1 << 8; self.cmd_done_due = true; }   // response_expect: RTO, then cmd_done
                     else { self.rintsts |= 1 << 2; }               // cmd_done
                 }
@@ -524,6 +556,7 @@ pub struct Peripherals {
     pub fake_reads: HashMap<u32, (u32, u32)>,
     clock: ClockTree<4>,
     pub spi_exec: bool,       // SPI1 command pending execution against the flash array
+    pub sd_dma: bool,         // the SD/MMC host has a transfer to move
     last_status: [u32; 4],
     pub intmatrix_dirty: bool,
     /// The chip is on its way out of reset through the ROM (`SocBus::rom_boot`): flash boot
@@ -604,7 +637,7 @@ impl Peripherals {
             aes: Aes::new(), rsa: Rsa::new(), sha: Sha::new(), wdev: Wdev::new(), i2c_mst: I2cMst::new(), gdma: Gdma::new(), i2s0: I2s::new(CPU_HZ), i2s1: I2s::new(CPU_HZ), rmt: Rmt::new(CPU_HZ),
             io_mux: RegRam::new(), misc: Misc::new(), fake_reads: std::env::var("ESP_EMU_FAKE_READ").ok().map(|v| v.split(',').filter_map(|e| { let mut p = e.split(':'); let a = u32::from_str_radix(p.next()?.trim_start_matches("0x"), 16).ok()?; let o = u32::from_str_radix(p.next().unwrap_or("0").trim_start_matches("0x"), 16).ok()?; let m = u32::from_str_radix(p.next().unwrap_or("ffffffff").trim_start_matches("0x"), 16).ok()?; Some((a, (o, m))) }).collect()).unwrap_or_default(),
             clock: Self::new_clock(),
-            spi_exec: false, last_status: [0; 4], intmatrix_dirty: false, rom_boot: false,
+            spi_exec: false, sd_dma: false, last_status: [0; 4], intmatrix_dirty: false, rom_boot: false,
         }
     }
 
@@ -646,6 +679,7 @@ impl Peripherals {
         let fx = mmio::write32(self, addr, v);
         if fx.contains(WriteEffect::SPI_EXEC) { self.spi_exec = true; }
         if fx.contains(WriteEffect::INTMAP) { self.intmatrix_dirty = true; }
+        if fx.contains(WriteEffect::SD_DMA) { self.sd_dma = true; }
     }
 
     /// Returns the number of words applied.
