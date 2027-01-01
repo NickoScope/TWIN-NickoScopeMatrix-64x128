@@ -7,6 +7,7 @@ use crate::device::{Device, WriteEffect};
 use crate::regram::RegRam;
 
 const RX_FIFO_SIZE: usize = 128;
+const INT_RXFIFO_TOUT: u32 = 1 << 8;   // UART_RXFIFO_TOUT_INT
 const INT_RXFIFO_FULL: u32 = 1 << 0;
 const INT_TXFIFO_EMPTY: u32 = 1 << 1;
 const INT_RXFIFO_OVF: u32 = 1 << 4;
@@ -40,6 +41,10 @@ impl Uart {
             if self.rx.len() >= RX_FIFO_SIZE { self.int_raw |= INT_RXFIFO_OVF; break; }
             self.rx.push_back(b);
         }
+        // The host's bytes come as one burst and the line is quiet after it: RXFIFO_TOUT, which is how a driver
+        // learns of the bytes under its RXFIFO_FULL threshold (ESP-IDF sets 120 of 128). Without it the tail of a
+        // frame waited for the next one.
+        if !self.rx.is_empty() { self.int_raw |= INT_RXFIFO_TOUT; }
         self.refresh_rx_full();
     }
     /// CONF1 rxfifo_full_thrhd (the layout says how wide); the silicon reset value is 0x60, a
@@ -48,6 +53,8 @@ impl Uart {
     fn rx_full_threshold(&self) -> usize { ((self.ram.read(0x24) & self.layout.thrhd_mask) as usize).max(1) }
     fn refresh_rx_full(&mut self) { if self.rx.len() >= self.rx_full_threshold() { self.int_raw |= INT_RXFIFO_FULL; } }
     pub fn rx_pending(&self) -> usize { self.rx.len() }
+    /// Bytes the receive FIFO still takes before it overflows.
+    pub fn rx_room(&self) -> usize { RX_FIFO_SIZE.saturating_sub(self.rx.len()) }
     pub fn read(&mut self, off: u32) -> u32 {
         match off {
             0x0 => self.rx.pop_front().map(|b| b as u32).unwrap_or(0),

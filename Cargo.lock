@@ -62,6 +62,7 @@ dependencies = [
  "esp32c3",
  "esp32c6",
  "esp32s3",
+ "vsense",
 ]
 
 [[package]]
@@ -96,6 +97,13 @@ name = "riscv-rv32"
 version = "0.2.0"
 dependencies = [
  "emu-core",
+]
+
+[[package]]
+name = "vsense"
+version = "0.2.0"
+dependencies = [
+ "esp-soc",
 ]
 
 [[package]]

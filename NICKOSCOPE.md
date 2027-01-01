@@ -23,6 +23,10 @@ LEDs would show, and can operate the IR remote and the knob. The fork's work is 
   - The radio's IQ calibration completing without an AP.
   - A chip reset that keeps the virtual AP and network.
   - The timer groups' main watchdogs (MWDT, the Task and Interrupt WDTs of ESP-IDF 4.4): four stages, feeding, write protection, the TG0/TG1 WDT interrupts, TG0WDT/TG1WDT resets, and TIMG0's flash boot protection.
+- **The Sense module**
+  - `--sense`: the panel's Sense module on its wire (UART1, IO45/IO46), though none is there. `sense/vsense.cpp` speaks the module's side with the firmware's own headers (`sense/fw/`, copied word for word from `src/link` of the firmware): HELLO, its parts, a BME688 whose air the page sets, the knob (with a module on the wire the firmware does not read the header's) and the LED strip, whose frames `lights.h` works out 50 times a second, the owner's own light programs included. No camera, no microphone, no firmware of its own. The `vsense` crate gives it to the machine as a `WirePeer`; its bytes go to the UART as the FIFO has room.
+  - `web/panel.html`: the strip under the panel, a card for the module's air, a held knob.
+  - UART: RXFIFO_TOUT after the host's bytes, so a driver gets the tail of a frame under its RXFIFO_FULL threshold.
 - **Network and flashing**
   - `--hostfwd tcp|udp:HOST-GUEST`: inbound forwarding on 127.0.0.1.
   - `--net bridge:PATH`: the guest on the real LAN through socket_vmnet (vmnet bridged).

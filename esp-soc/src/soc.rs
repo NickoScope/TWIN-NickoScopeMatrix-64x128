@@ -114,6 +114,8 @@ pub trait SocBus: Bus {
     fn serial_input(&mut self, data: &[u8]);
     /// Bytes from the host into UART `n`'s receive FIFO (a terminal on the chip's UART0 pins).
     fn uart_input(&mut self, n: usize, data: &[u8]);
+    /// Bytes UART n takes now without losing any (a wire's peer gives no more at a time). A chip that does not say: 32.
+    fn uart_rx_room(&self, _n: usize) -> usize { 32 }
     fn gpio_set_input(&mut self, pin: u8, level: bool);
     /// Deliver host touch at the bus's current time horizon.
     fn touch_input(&mut self, x: u16, y: u16, down: bool) { self.board().touch(x, y, down); }
